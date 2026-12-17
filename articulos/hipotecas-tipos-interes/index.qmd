@@ -1,0 +1,517 @@
+---
+title: "¿Frenan las subidas de tipos las hipotecas? Primero me salió que no"
+description: "Del saldo de préstamos a las nuevas hipotecas: endogeneidad, retardos y control por PIB en la zona euro."
+author: "thepredic-cmyk"
+date: 2026-12-17
+categories: [econometría, tipos de interés, vivienda, crédito]
+draft: false
+---
+
+Este primer proyecto surge de querer contrastar una idea clásica y hegemónica en economía: cuando suben los tipos de interés, el crédito debería bajar. Si endeudarse se encarece, deberían concederse menos préstamos y firmarse menos hipotecas.
+
+Quería ver si esa teoría se sostiene con datos reales de la zona euro. Mi primer resultado fue el contrario: después de las subidas de tipos, el volumen de préstamos tendía a ser mayor, no menor.
+
+Antes de seguir, una aclaración: estoy aprendiendo a programar y todavía cojeo mucho en esa parte. Para este primer modelo pedí ayuda a una inteligencia artificial, sobre todo con el código y con la estructura del análisis. En parte por eso he abierto esta web: para practicar, mejorar y aprender a hacerlo cada vez con más autonomía. Pido comprensión si algo es imperfecto y estoy abierto a sugerencias y mejoras.
+
+El proyecto tiene tres pasos:
+
+1. Mirar el saldo total de préstamos y M3 con proyecciones locales.
+2. Cambiar a nuevas hipotecas mensuales y estimar un modelo de retardos distribuidos.
+3. Pasar a datos trimestrales y controlar por crecimiento del PIB.
+
+## Datos y código base
+
+Uso datos oficiales del BCE para la zona euro. El código descarga las series, estima los tres modelos y genera las tablas y gráficos. Está desplegable en cada bloque para que la lectura sea más limpia, pero se puede abrir y copiar.
+
+```{python}
+#| label: setup
+#| code-fold: true
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import statsmodels.api as sm
+
+BASE = "https://data-api.ecb.europa.eu/service/data"
+
+
+def descargar(clave, inicio="2003-01"):
+    """Descarga una serie del BCE y la devuelve con índice mensual o trimestral."""
+    datos = pd.read_csv(f"{BASE}/{clave}?format=csvdata&startPeriod={inicio}")
+    periodos = datos["TIME_PERIOD"].astype(str)
+    if periodos.str.contains("Q").any():
+        indice = pd.PeriodIndex(periodos, freq="Q").to_timestamp()
+    else:
+        indice = pd.DatetimeIndex(pd.to_datetime(periodos)).to_period("M").to_timestamp()
+    serie = pd.Series(
+        pd.to_numeric(datos["OBS_VALUE"], errors="coerce").values,
+        index=indice,
+    ).sort_index()
+    return serie[~serie.index.duplicated(keep="last")]
+```
+
+## Primer intento: mirar el saldo de préstamos
+
+Empecé con el saldo total de préstamos a hogares y empresas y con M3. Estimé proyecciones locales: para cada horizonte \(h=0,\dots,24\) meses, regresé el crecimiento acumulado de cada variable sobre el cambio del tipo de depósito del BCE.
+
+El modelo es:
+
+$$
+100[\log(Y_{t+h})-\log(Y_{t-1})]
+=\alpha_h+\beta_h\Delta i_t+\gamma_h\pi_t
++\delta_h g_{t-1}^{Y}+\theta_h COVID_t+u_{t+h}
+$$
+
+Aquí \(Y\) es el saldo de préstamos o M3, \(i_t\) es el tipo de depósito del BCE, \(\pi_t\) es la inflación interanual y \(g_{t-1}^{Y}\) es el crecimiento interanual previo de la propia variable. El coeficiente clave es \(\beta_h\): si subir tipos frena el crédito, debería ser negativo. Estimo por MCO con errores HAC/Newey-West con \(h+1\) retardos, porque los horizontes largos generan autocorrelación en los errores.
+
+```{python}
+#| label: modelo-saldos
+#| code-fold: true
+
+saldos = pd.DataFrame({
+    "tipo_bce": descargar("FM/B.U2.EUR.4F.KR.DFR.LEV"),
+    "hogares": descargar("BSI/M.U2.Y.U.A20.A.1.U2.2250.Z01.E"),
+    "empresas": descargar("BSI/M.U2.Y.U.A20.A.1.U2.2240.Z01.E"),
+    "m3": descargar("BSI/M.U2.Y.V.M30.X.1.U2.2300.Z01.E"),
+    "inflacion": descargar("HICP/M.U2.N.000000.4D0.ANR"),
+}).sort_index()
+saldos = saldos.reindex(pd.date_range(saldos.index.min(), saldos.index.max(), freq="MS"))
+saldos["tipo_bce"] = saldos["tipo_bce"].ffill()
+saldos["total"] = saldos["hogares"] + saldos["empresas"]
+saldos["dtipo_bce"] = saldos["tipo_bce"].diff()
+saldos["covid"] = ((saldos.index >= "2020-03-01") & (saldos.index <= "2021-06-01")).astype(int)
+
+resultados_saldos = []
+for variable in ["total", "hogares", "empresas", "m3"]:
+    datos = saldos.copy()
+    datos["crecimiento_previo"] = 100 * np.log(datos[variable]).diff(12).shift(1)
+    for h in range(25):
+        datos["y"] = 100 * (np.log(datos[variable].shift(-h)) - np.log(datos[variable].shift(1)))
+        muestra = datos[["y", "dtipo_bce", "inflacion", "crecimiento_previo", "covid"]].dropna()
+        modelo = sm.OLS(
+            muestra["y"],
+            sm.add_constant(muestra[["dtipo_bce", "inflacion", "crecimiento_previo", "covid"]]),
+        ).fit(cov_type="HAC", cov_kwds={"maxlags": h + 1})
+        resultados_saldos.append({
+            "variable": variable,
+            "h": h,
+            "n": len(muestra),
+            "efecto": modelo.params["dtipo_bce"],
+            "error": modelo.bse["dtipo_bce"],
+            "p_valor": modelo.pvalues["dtipo_bce"],
+            "ic_bajo": modelo.conf_int().loc["dtipo_bce", 0],
+            "ic_alto": modelo.conf_int().loc["dtipo_bce", 1],
+        })
+
+tabla_saldos = pd.DataFrame(resultados_saldos)
+seleccion = tabla_saldos[tabla_saldos["h"].isin([0, 3, 6, 12, 18, 24])]
+print(seleccion.pivot(index="h", columns="variable", values="efecto").round(4))
+print(seleccion.pivot(index="h", columns="variable", values="p_valor").round(4))
+```
+
+```{python}
+#| label: fig-saldos
+#| fig-cap: "Efecto estimado de subir el tipo del BCE 1 punto porcentual sobre saldos de préstamos y M3, por horizonte."
+#| code-fold: true
+
+fig, ax = plt.subplots(figsize=(9, 4.8))
+for variable, etiqueta in [
+    ("total", "Préstamos hogares + empresas"),
+    ("hogares", "Préstamos a hogares"),
+    ("empresas", "Préstamos a empresas"),
+    ("m3", "M3"),
+]:
+    d = tabla_saldos[tabla_saldos["variable"] == variable]
+    ax.plot(d["h"], d["efecto"], marker="o", label=etiqueta)
+ax.axhline(0, color="black", linewidth=1)
+ax.set_xlabel("Meses después de la subida")
+ax.set_ylabel("Efecto acumulado estimado (%)")
+ax.set_title("Con saldos, el efecto negativo no aparece")
+ax.grid(alpha=0.25)
+ax.legend()
+fig.tight_layout()
+plt.show()
+```
+
+### Resultados del primer intento
+
+Efecto estimado de subir el tipo del BCE 1 punto porcentual, en % acumulado:
+
+| Horizonte | Total | Hogares | Empresas | M3 |
+|---:|---:|---:|---:|---:|
+| 0 meses | 0,0343 | 0,0570 | -0,0145 | 0,2728 |
+| 3 meses | 0,6572 | 0,1165 | 1,1427 | 1,0836 |
+| 6 meses | 1,4241 | 0,0364 | 2,7219 | 2,3323 |
+| 12 meses | 3,1260 | -0,2784 | 6,4552 | 6,0309 |
+| 18 meses | 4,3695 | -0,9833 | 9,6721 | 10,0451 |
+| 24 meses | 6,1571 | -0,9505 | 13,0916 | 12,6822 |
+
+En préstamos a hogares el efecto fue prácticamente cero y nunca significativo. En empresas salió positivo pero impreciso. En M3 salió positivo y significativo desde 12 meses: a 24 meses, \(12{,}6822\%\), con p-valor \(0{,}0012\).
+
+La interpretación ingenua sería absurda. La explicación razonable es la **endogeneidad**: el BCE suele subir tipos cuando la inflación y la actividad ya están altas. Además, bancos y mercados anticipan las subidas antes de que se produzcan. El coeficiente mezcla el efecto de encarecer el crédito con el hecho de que las subidas ocurren en épocas expansivas e inflacionarias.
+
+También hay un problema de medición: el saldo de préstamos es un **stock**. Incluye préstamos antiguos y se mueve despacio. Si quiero ver la decisión de endeudarse hoy, necesito un **flujo**: préstamos nuevos.
+
+## Segundo intento: nuevas hipotecas mensuales
+
+Cambié el indicador por el volumen mensual de nuevas hipotecas para vivienda en la zona euro y usé el tipo medio que los bancos aplican a esas nuevas operaciones. Ya no miraba solo el tipo oficial: miraba el precio que realmente paga quien firma.
+
+El modelo mensual fue un modelo de retardos distribuidos:
+
+$$
+\Delta\log(V_t)=\alpha+\sum_{j=0}^{6}\beta_j\Delta r_{t-j}
++\gamma\Delta\log(V_{t-1})+\delta\pi_t
++\text{dummies de mes}+\lambda COVID_t+u_t
+$$
+
+Aquí \(V_t\) es el volumen mensual de nuevas hipotecas suavizado con una media móvil de tres meses, \(r_t\) es el tipo hipotecario medio de las nuevas operaciones y \(\pi_t\) es la inflación. La variable dependiente, \(100\Delta\log(V_t)\), aproxima el crecimiento porcentual mensual del volumen. Cada \(\beta_j\) mide cómo se asocia una subida del tipo hace \(j\) meses con el crecimiento actual de nuevas hipotecas. Si la teoría clásica se cumple, esperamos coeficientes \(\beta_j\) negativos, aunque no necesariamente en el mismo mes.
+
+```{python}
+#| label: modelo-mensual
+#| code-fold: true
+
+mensual = pd.DataFrame({
+    "volumen": descargar("MIR/M.U2.B.A2C.A.B.A.2250.EUR.N"),
+    "tipo_hipotecario": descargar("MIR/M.U2.B.A2C.A.R.A.2250.EUR.N"),
+    "inflacion": descargar("HICP/M.U2.N.000000.4D0.ANR"),
+}).sort_index()
+mensual = mensual[~mensual.index.duplicated(keep="last")]
+mensual["volumen_suavizado"] = mensual["volumen"].rolling(3).mean()
+mensual["crecimiento_volumen"] = 100 * np.log(mensual["volumen_suavizado"]).diff()
+mensual["crecimiento_volumen_lag1"] = mensual["crecimiento_volumen"].shift(1)
+
+for j in range(7):
+    mensual[f"dtipo_{j}"] = mensual["tipo_hipotecario"].diff().shift(j)
+
+mensual["covid"] = ((mensual.index >= "2020-03-01") & (mensual.index <= "2021-06-01")).astype(int)
+meses = pd.get_dummies(mensual.index.month, prefix="mes", drop_first=True, dtype=float)
+meses.index = mensual.index
+mensual = pd.concat([mensual, meses], axis=1)
+
+columnas_mensual = (
+    [f"dtipo_{j}" for j in range(7)]
+    + ["crecimiento_volumen_lag1", "inflacion", "covid"]
+    + list(meses.columns)
+)
+muestra_mensual = mensual[["crecimiento_volumen"] + columnas_mensual].dropna()
+modelo_mensual = sm.OLS(
+    muestra_mensual["crecimiento_volumen"],
+    sm.add_constant(muestra_mensual[columnas_mensual]),
+).fit(cov_type="HAC", cov_kwds={"maxlags": 6})
+
+print(f"Observaciones: {len(muestra_mensual)}")
+print(f"Muestra: {muestra_mensual.index.min().date()} a {muestra_mensual.index.max().date()}")
+print(modelo_mensual.summary())
+
+suma_mensual = modelo_mensual.params[[f"dtipo_{j}" for j in range(7)]].sum()
+gamma_mensual = modelo_mensual.params["crecimiento_volumen_lag1"]
+efecto_nivel_mensual = suma_mensual / (1 - gamma_mensual)
+print(f"Suma de coeficientes dtipo: {suma_mensual:.4f}")
+print(f"Persistencia gamma: {gamma_mensual:.4f}")
+print(f"Efecto aproximado sobre nivel: {efecto_nivel_mensual:.4f} puntos logarítmicos")
+print(f"Conversión exacta: {100 * (np.exp(efecto_nivel_mensual / 100) - 1):.2f}%")
+```
+
+```{python}
+#| label: fig-mensual
+#| fig-cap: "Coeficientes mensuales del cambio del tipo hipotecario sobre el crecimiento de nuevas hipotecas."
+#| code-fold: true
+
+coef = modelo_mensual.params[[f"dtipo_{j}" for j in range(7)]]
+errores = modelo_mensual.bse[[f"dtipo_{j}" for j in range(7)]]
+fig, ax = plt.subplots(figsize=(9, 4.8))
+ax.errorbar(range(7), coef, yerr=1.96 * errores, fmt="o-", capsize=4, color="#14532d")
+ax.axhline(0, color="black", linewidth=1)
+ax.set_xticks(range(7))
+ax.set_xlabel("Meses desde el cambio del tipo")
+ax.set_ylabel("Coeficiente")
+ax.set_title("El golpe aparece sobre todo a los dos meses")
+ax.grid(alpha=0.25)
+fig.tight_layout()
+plt.show()
+```
+
+### Resultados del segundo intento
+
+Con 279 observaciones mensuales, de agosto de 2003 a octubre de 2026, y \(R^2=0{,}744\), los coeficientes del tipo fueron:
+
+| Variable | Coeficiente | Error HAC | p-valor |
+|---|---:|---:|---:|
+| \(\Delta r_t\) | 0,7340 | 3,3730 | 0,8277 |
+| \(\Delta r_{t-1}\) | -0,3544 | 2,3164 | 0,8784 |
+| \(\Delta r_{t-2}\) | -13,0579 | 3,1568 | <0,001 |
+| \(\Delta r_{t-3}\) | -1,7261 | 3,0936 | 0,5769 |
+| \(\Delta r_{t-4}\) | 1,0868 | 2,7557 | 0,6933 |
+| \(\Delta r_{t-5}\) | 2,2737 | 2,3470 | 0,3327 |
+| \(\Delta r_{t-6}\) | 1,1184 | 2,3901 | 0,6398 |
+
+La persistencia fue \(\hat\gamma=0{,}5023\), con p-valor inferior a 0,001. Inflación y COVID no fueron significativas. Las dummies de mes sí capturaron estacionalidad fuerte, con enero como mes base.
+
+La suma simple de coeficientes del tipo fue \(-9{,}9255\). Incorporando la persistencia, el efecto aproximado sobre el nivel del volumen fue:
+
+$$
+\frac{-9{,}9255}{1-0{,}5023}=-19{,}9430
+$$
+
+puntos logarítmicos, es decir, aproximadamente un **18,1 % menos** de volumen tras una subida permanente de 1 punto porcentual del tipo hipotecario, usando la conversión exacta \(100(e^{-0{,}199430}-1)\).
+
+El golpe principal apareció dos meses después. Eso tiene sentido económico: una hipoteca no se firma en el mismo instante en que cambia el tipo. Hay búsqueda de vivienda, negociación, tasación, aprobación bancaria y notaría. También influye el suavizado de tres meses del volumen.
+
+## Tercer intento: controlar por el PIB
+
+Quedaba una objeción importante: en una expansión suben PIB, empleo y confianza, y también puede subir la demanda de hipotecas. ¿Sobrevive el efecto del tipo si controlo por el ciclo económico?
+
+El PIB es trimestral, así que pasé todo a frecuencia trimestral: sumé el volumen de hipotecas de los tres meses, calculé el tipo medio ponderado por volumen y añadí el crecimiento del PIB real contemporáneo y retardado.
+
+El modelo estimado es:
+
+$$
+\begin{aligned}
+\Delta\log(V_t)={}&\alpha+\beta_0\Delta r_t+\beta_1\Delta r_{t-1}+\beta_2\Delta r_{t-2}\\
+&+\gamma\Delta\log(V_{t-1})+\delta_0g_t+\delta_1g_{t-1}
++\theta\pi_t+\lambda COVID_t\\
+&+\text{dummies de trimestre}+u_t
+\end{aligned}
+$$
+
+donde \(V_t\) es el volumen trimestral de nuevas hipotecas, \(r_t\) el tipo hipotecario medio de nuevas operaciones, \(g_t\) el crecimiento trimestral del PIB real y \(\pi_t\) la inflación interanual media del trimestre.
+
+Matemáticamente, la variable dependiente es \(\Delta\log(V_t)=\log(V_t)-\log(V_{t-1})\), multiplicada por 100 en el código, así que se interpreta aproximadamente como crecimiento porcentual trimestral del volumen. Los términos \(\Delta r_t\), \(\Delta r_{t-1}\) y \(\Delta r_{t-2}\) son cambios del tipo hipotecario en puntos porcentuales en el trimestre actual, el anterior y hace dos trimestres. Sus coeficientes \(\beta_0,\beta_1,\beta_2\) recogen la respuesta dinámica: si subir tipos frena el crédito, deberían ser negativos en conjunto.
+
+El término \(\gamma\Delta\log(V_{t-1})\) introduce persistencia: parte del crecimiento del trimestre anterior puede trasladarse al actual. Los coeficientes \(\delta_0\) y \(\delta_1\) controlan el ciclo económico mediante el crecimiento del PIB actual y retardado. El coeficiente \(\theta\) controla la inflación, \(\lambda\) recoge el periodo COVID y las dummies de trimestre capturan estacionalidad. El error \(u_t\) contiene todo lo no incluido en el modelo: precio de la vivienda, desempleo, salarios, expectativas, estándares de crédito y otros factores.
+
+La suma \(\beta_0+\beta_1+\beta_2\) resume el efecto directo acumulado de una subida permanente de 1 punto porcentual del tipo. Como además hay persistencia \(\gamma\), el efecto aproximado sobre el nivel del volumen es \((\beta_0+\beta_1+\beta_2)/(1-\gamma)\), siempre que \(|\gamma|<1\). La estimación es por MCO con errores HAC/Newey-West, para que los p-valores sean más robustos ante heterocedasticidad y autocorrelación.
+
+```{python}
+#| label: modelo-trimestral
+#| code-fold: true
+
+mensual_q = pd.DataFrame({
+    "volumen": descargar("MIR/M.U2.B.A2C.A.B.A.2250.EUR.N"),
+    "tipo_hipotecario": descargar("MIR/M.U2.B.A2C.A.R.A.2250.EUR.N"),
+    "inflacion": descargar("HICP/M.U2.N.000000.4D0.ANR"),
+}).sort_index()
+mensual_q["tipo_por_volumen"] = mensual_q["tipo_hipotecario"] * mensual_q["volumen"]
+
+q = mensual_q.resample("QS").agg(
+    volumen=("volumen", "sum"),
+    tipo_por_volumen=("tipo_por_volumen", "sum"),
+    inflacion=("inflacion", "mean"),
+    meses=("volumen", "count"),
+)
+q = q[q["meses"] == 3].drop(columns="meses")
+q["tipo_hipotecario"] = q["tipo_por_volumen"] / q["volumen"]
+q["pib_real"] = descargar(
+    "MNA/Q.Y.I10.W2.S1.S1.B.B1GQ._Z._Z._Z.EUR.LR.N", "2002-Q1"
+)
+
+q["crecimiento_volumen"] = 100 * np.log(q["volumen"]).diff()
+q["crecimiento_volumen_lag1"] = q["crecimiento_volumen"].shift(1)
+q["crecimiento_pib"] = 100 * np.log(q["pib_real"]).diff()
+q["crecimiento_pib_lag1"] = q["crecimiento_pib"].shift(1)
+
+for j in range(3):
+    q[f"dtipo_{j}"] = q["tipo_hipotecario"].diff().shift(j)
+
+q["covid"] = ((q.index >= "2020-01-01") & (q.index <= "2021-06-30")).astype(int)
+trimestres = pd.get_dummies(q.index.quarter, prefix="trim", drop_first=True, dtype=float)
+trimestres.index = q.index
+q = pd.concat([q, trimestres], axis=1)
+
+columnas_trimestral = (
+    ["dtipo_0", "dtipo_1", "dtipo_2"]
+    + ["crecimiento_volumen_lag1", "crecimiento_pib", "crecimiento_pib_lag1", "inflacion", "covid"]
+    + list(trimestres.columns)
+)
+muestra_trimestral = q[["crecimiento_volumen"] + columnas_trimestral].dropna()
+modelo_trimestral = sm.OLS(
+    muestra_trimestral["crecimiento_volumen"],
+    sm.add_constant(muestra_trimestral[columnas_trimestral]),
+).fit(cov_type="HAC", cov_kwds={"maxlags": 4})
+
+print(f"Observaciones: {len(muestra_trimestral)}")
+print(f"Muestra: {muestra_trimestral.index.min().date()} a {muestra_trimestral.index.max().date()}")
+print(modelo_trimestral.summary())
+print(modelo_trimestral.wald_test("dtipo_0 = 0, dtipo_1 = 0, dtipo_2 = 0", scalar=True))
+
+suma_trimestral = modelo_trimestral.params[["dtipo_0", "dtipo_1", "dtipo_2"]].sum()
+gamma_trimestral = modelo_trimestral.params["crecimiento_volumen_lag1"]
+efecto_nivel_trimestral = suma_trimestral / (1 - gamma_trimestral)
+print(f"Suma de coeficientes dtipo: {suma_trimestral:.4f}")
+print(f"Persistencia gamma: {gamma_trimestral:.4f}")
+print(f"Efecto aproximado sobre nivel: {efecto_nivel_trimestral:.4f} puntos logarítmicos")
+print(f"Conversión exacta: {100 * (np.exp(efecto_nivel_trimestral / 100) - 1):.2f}%")
+```
+
+```{python}
+#| label: fig-tipo-volumen
+#| fig-cap: "Tipo hipotecario medio de nuevas operaciones y volumen trimestral de nuevas hipotecas en la zona euro."
+#| code-fold: true
+
+fig, ax1 = plt.subplots(figsize=(9, 4.8))
+ax1.plot(q.index, q["volumen"] / 1000, color="#14532d", linewidth=2)
+ax1.set_ylabel("Volumen trimestral (miles de millones de €)")
+ax1.grid(alpha=0.25)
+
+ax2 = ax1.twinx()
+ax2.plot(q.index, q["tipo_hipotecario"], color="#b45309", linewidth=2)
+ax2.set_ylabel("Tipo hipotecario medio (%)")
+
+ax1.set_title("Nuevas hipotecas y tipo hipotecario")
+fig.tight_layout()
+plt.show()
+```
+
+### Resultados del tercer intento
+
+Con 92 trimestres, de 2003Q4 a 2026Q3, \(R^2=0{,}571\) y \(R^2\) ajustado \(0{,}511\), los coeficientes principales fueron:
+
+| Variable | Coeficiente | p-valor |
+|---|---:|---:|
+| Cambio del tipo, trimestre actual | -12,0872 | 0,032 |
+| Cambio del tipo, trimestre anterior | -11,0977 | 0,065 |
+| Cambio del tipo, hace dos trimestres | 5,6875 | 0,118 |
+| Persistencia del volumen | 0,2370 | 0,002 |
+| Crecimiento del PIB | 0,7338 | 0,014 |
+| Crecimiento del PIB retardado | 0,5501 | 0,029 |
+| Inflación | -0,1633 | 0,674 |
+| COVID | 0,2262 | 0,836 |
+
+El contraste conjunto de los tres coeficientes del tipo dio p-valor \(0{,}0019\). La suma de coeficientes fue \(-17{,}497\). Incorporando la persistencia estimada del volumen, el efecto acumulado fue de \(-22{,}93\) puntos logarítmicos, aproximadamente un **20,5 % menos de volumen** tras una subida permanente de 1 punto porcentual del tipo hipotecario.
+
+El PIB también importó, como debía: más crecimiento económico se asoció con más nuevas hipotecas. Pero no eliminó el efecto negativo del tipo.
+
+## Diagnóstico econométrico: qué he usado y qué problemas tiene
+
+Quiero explicar el modelo con más detalle, porque un coeficiente bonito no basta. Hay que preguntarse qué se ha estimado, qué significa el \(R^2\), si hay endogeneidad, si las variables están demasiado correlacionadas entre sí y si los residuos se comportan de forma razonable.
+
+### Qué tipo de modelos son
+
+El primer intento usa **proyecciones locales**. No es una sola regresión, sino una regresión distinta para cada horizonte \(h\). Sirve para ver cómo evoluciona el efecto acumulado mes a mes sin imponer que la respuesta siga una forma concreta. Su ventaja es la flexibilidad. Su problema es que, si el cambio del tipo del BCE no es exógeno, cada coeficiente \(\beta_h\) mezcla causalidad con el contexto en el que el BCE decidió subir tipos.
+
+El segundo intento usa un **modelo de retardos distribuidos con un retardo de la dependiente**. La idea es que el tipo no afecta solo hoy: puede afectar hoy, dentro de un mes, dentro de dos, etc. Por eso incluyo \(\Delta r_t,\Delta r_{t-1},\dots,\Delta r_{t-6}\). El término \(\Delta\log(V_{t-1})\) recoge persistencia: si el volumen ya venía creciendo o cayendo, parte de ese movimiento continúa.
+
+El tercer intento es parecido, pero trimestral y con controles de PIB. Es el modelo final porque responde a una objeción importante: quizá las hipotecas suben en épocas buenas y el tipo también sube en épocas buenas. Al controlar por crecimiento del PIB actual y retardado, intento separar el efecto del tipo del efecto del ciclo económico.
+
+En los tres casos estimo por **MCO** con errores **HAC/Newey-West**. MCO estima los coeficientes minimizando la suma de residuos al cuadrado. HAC no cambia los coeficientes; cambia los errores estándar, los intervalos y los p-valores para hacerlos más robustos ante heterocedasticidad y autocorrelación, dos problemas típicos en series temporales.
+
+### Qué significa el \(R^2\)
+
+El modelo mensual tiene \(R^2=0{,}744\) y \(R^2\) ajustado \(0{,}723\). Eso significa que, dentro de la muestra, el modelo explica alrededor del 74,4 % de la varianza del crecimiento mensual suavizado de nuevas hipotecas. Es un ajuste alto, pero hay que leerlo con cuidado: gran parte viene de la estacionalidad mensual y de la persistencia, no solo del tipo de interés. Un \(R^2\) alto no demuestra causalidad.
+
+El modelo trimestral final tiene \(R^2=0{,}571\) y \(R^2\) ajustado \(0{,}511\). Explica alrededor del 57,1 % de la varianza del crecimiento trimestral del volumen. El ajustado baja a 51,1 % porque penaliza el número de variables explicativas. Para una serie macroeconómica trimestral con 92 observaciones, es un ajuste razonable, pero queda casi la mitad de la variación sin explicar. Eso es normal: faltan precio de vivienda, desempleo, salarios, expectativas, condiciones de crédito y otros factores.
+
+La desviación típica del crecimiento trimestral es \(9{,}1581\) puntos porcentuales y la de los residuos es \(6{,}0018\). Es decir, el modelo reduce bastante el error frente a no explicar nada, pero todavía deja movimientos trimestrales grandes sin capturar.
+
+### Endogeneidad: el problema principal
+
+La **endogeneidad** aparece cuando una variable explicativa está correlacionada con el error \(u_t\). Si eso ocurre, MCO no estima limpiamente el efecto causal: el coeficiente mezcla el efecto que quiero medir con otros factores omitidos.
+
+En el primer modelo la endogeneidad es evidente. El BCE no sube tipos al azar; los sube cuando hay inflación, actividad fuerte o riesgo de sobrecalentamiento. Esas mismas condiciones pueden aumentar nominalmente préstamos y M3. Por eso el coeficiente salió positivo: no porque subir tipos fomente el crédito, sino porque las subidas ocurren en contextos expansivos e inflacionarios.
+
+En el modelo de nuevas hipotecas la endogeneidad es menor, pero no desaparece. El tipo hipotecario que cobran los bancos depende del BCE, del Euríbor, del riesgo, de la competencia bancaria y de las expectativas. Además, si los bancos esperan una caída de la vivienda, pueden endurecer condiciones y subir márgenes justo cuando también cae la demanda. Entonces parte del coeficiente del tipo podría recoger miedo bancario o deterioro económico no observado.
+
+También hay anticipación: hogares, bancos y mercados no esperan pasivamente a que el BCE anuncie la subida. Si esperan tipos más altos, pueden adelantar decisiones o encarecer hipotecas antes. Por eso el efecto puede aparecer antes, después o repartido entre varios retardos.
+
+Controlar por PIB ayuda, pero no resuelve la identificación causal. Incluso crea otro debate: el PIB contemporáneo puede ser un **mediador**, porque los tipos afectan a la actividad y la actividad afecta a las hipotecas. Si controlo demasiado por una variable afectada por el propio tratamiento, puedo absorber parte del efecto total. Por eso incluyo PIB actual y retardado, pero interpreto el resultado como evidencia fuerte de asociación dinámica, no como causalidad perfecta.
+
+Para acercarse a causalidad haría falta una fuente de variación más exógena: por ejemplo, sorpresas de política monetaria alrededor de reuniones del BCE, instrumentos externos o un diseño que compare países/regiones con distinta exposición al tipo de interés.
+
+### Colinealidad: retardos del tipo parecidos entre sí
+
+La **colinealidad** aparece cuando varias variables explicativas se parecen demasiado entre sí. No sesga necesariamente los coeficientes, pero hace que sea difícil separar el efecto de cada una y aumenta los errores estándar. En un modelo de retardos esto es esperable: si el tipo sube este mes, es probable que también subiera el mes anterior o siga subiendo el siguiente, porque los ciclos de tipos son persistentes.
+
+En el modelo mensual, las correlaciones entre retardos consecutivos del tipo están alrededor de \(0{,}65\). Por ejemplo, \(\Delta r_t\) y \(\Delta r_{t-1}\) correlacionan \(0{,}646\), y \(\Delta r_{t-1}\) y \(\Delta r_{t-2}\) correlacionan \(0{,}650\). Hay colinealidad moderada. Los factores de inflación de la varianza, VIF, de los retardos del tipo van de \(2{,}06\) a \(2{,}85\). Como regla práctica, un VIF por encima de 5 empieza a preocupar y por encima de 10 es serio. Aquí no es extremo, pero sí explica por qué algunos coeficientes individuales no son significativos aunque el patrón conjunto tenga sentido.
+
+En el modelo trimestral final, \(\Delta r_t\) y \(\Delta r_{t-1}\) correlacionan \(0{,}692\), y \(\Delta r_{t-1}\) y \(\Delta r_{t-2}\) correlacionan \(0{,}695\). Los VIF son \(3{,}03\) para \(\Delta r_t\), \(3{,}88\) para \(\Delta r_{t-1}\) y \(2{,}32\) para \(\Delta r_{t-2}\). Tampoco es colinealidad extrema, pero sí suficiente para no obsesionarse con cada coeficiente por separado. Por eso miro también la suma \(\beta_0+\beta_1+\beta_2\) y el contraste conjunto de los tres coeficientes, que dio p-valor \(0{,}0019\).
+
+La inflación también correlaciona con los cambios del tipo: en trimestral, \(0{,}654\) con \(\Delta r_t\) y \(0{,}604\) con \(\Delta r_{t-1}\). Eso tiene lógica económica: cuando sube la inflación, los tipos tienden a subir. Su VIF es \(2{,}25\), así que no destruye el modelo, pero recuerda que tipo e inflación no se mueven independientemente.
+
+### Autocorrelación, heterocedasticidad y residuos
+
+En series temporales, los residuos pueden estar autocorrelacionados: si este mes el modelo se equivoca por arriba, quizá el mes siguiente también. También puede haber heterocedasticidad: errores más grandes en crisis que en épocas tranquilas. Por eso uso errores HAC/Newey-West.
+
+En el modelo mensual, el contraste de Ljung-Box sobre residuos con 12 retardos da \(Q(12)=37{,}28\), que rechaza ausencia de autocorrelación al 5 %. No me sorprende: el volumen mensual está suavizado con media móvil de tres meses, y ese suavizado crea dependencia temporal. Además hay un retardo de la dependiente. Por eso los p-valores deben leerse con HAC y con prudencia.
+
+En el modelo trimestral final, Ljung-Box con 8 retardos da \(Q(8)=9{,}454\), con p-valor aproximado \(0{,}305\). Ahí no se rechaza ausencia de autocorrelación al 5 %. Es una señal mejor que en el mensual.
+
+El contraste de Breusch-Pagan para heterocedasticidad da, en el modelo trimestral, \(LM=6{,}669\) con p-valor aproximado \(0{,}825\). No hay evidencia fuerte de heterocedasticidad según ese contraste, aunque sigo usando HAC por prudencia.
+
+El contraste de Jarque-Bera de normalidad de residuos da \(JB=4{,}105\), con p-valor aproximado \(0{,}128\). No se rechaza normalidad al 5 %. La asimetría residual es \(-0{,}321\) y la curtosis \(3{,}811\), algo más alta que la normal, pero no extrema.
+
+El Durbin-Watson trimestral es \(2{,}048\), cercano a 2, pero no lo uso como prueba principal porque el modelo incluye un retardo de la variable dependiente y en ese caso Durbin-Watson no es el contraste adecuado. Prefiero Ljung-Box y errores HAC.
+
+### Estacionalidad, suavizado y decisiones discutibles
+
+Las dummies de mes y trimestre son importantes porque las hipotecas tienen estacionalidad: no se firma igual en enero, agosto o noviembre. Sin controlar eso, parte del efecto estacional podría contaminar los coeficientes.
+
+El suavizado mensual de tres meses reduce ruido, pero también puede desplazar el momento exacto del efecto y crear autocorrelación. Por eso el resultado mensual de “golpe a los dos meses” debe leerse como aproximado, no como una ley exacta de calendario.
+
+La dummy COVID intenta capturar el periodo extraordinario de 2020-2021, pero es una solución simple. La pandemia no fue solo un cambio de nivel: afectó a movilidad, bancos, vivienda, empleo y política monetaria de formas distintas. Aun así, no incluir nada sería peor.
+
+También hay que recordar que el volumen es nominal. Si suben los precios de la vivienda, el volumen en euros puede subir aunque se firmen menos hipotecas. Una mejora sería usar número de operaciones, volumen real o controlar por precio de vivienda.
+
+### Cómo leo el resultado final
+
+Mi lectura es esta: la teoría clásica no se ve bien si miro el saldo total de préstamos, porque ahí dominan endogeneidad, anticipación e inercia del stock. Cuando miro nuevas hipotecas, que son la decisión de endeudarse hoy, el efecto negativo aparece con retardo. Cuando controlo por PIB, el efecto sigue apareciendo y el contraste conjunto es significativo.
+
+No lo interpreto como una estimación causal perfecta. Lo interpreto como evidencia coherente con la teoría y con el mecanismo económico, obtenida con un modelo sencillo que todavía tiene endogeneidad, colinealidad moderada entre retardos y variables omitidas.
+
+```{python}
+#| label: diagnostico-modelos
+#| code-fold: true
+
+from statsmodels.stats.outliers_influence import variance_inflation_factor
+from statsmodels.stats.diagnostic import acorr_ljungbox, het_breuschpagan
+from statsmodels.stats.stattools import durbin_watson, jarque_bera
+
+
+def diagnostico(nombre, modelo, muestra, columnas):
+    X = sm.add_constant(muestra[columnas])
+    residuos = modelo.resid
+    print(f"\n{nombre}")
+    print(f"n = {int(modelo.nobs)}, R2 = {modelo.rsquared:.4f}, R2 ajustado = {modelo.rsquared_adj:.4f}")
+    print(f"Durbin-Watson = {durbin_watson(residuos):.4f}")
+    print(acorr_ljungbox(residuos, lags=[8 if nombre == "Trimestral" else 12], return_df=True))
+    print("Breusch-Pagan:", het_breuschpagan(residuos, X))
+    print("Jarque-Bera:", jarque_bera(residuos))
+    vif = pd.DataFrame({
+        "variable": X.columns,
+        "VIF": [variance_inflation_factor(X.values, i) for i in range(X.shape[1])],
+    })
+    print(vif.round(2).to_string(index=False))
+
+
+diagnostico("Mensual", modelo_mensual, muestra_mensual, columnas_mensual)
+diagnostico("Trimestral", modelo_trimestral, muestra_trimestral, columnas_trimestral)
+print("\nCorrelaciones trimestrales del tipo:")
+print(muestra_trimestral[["dtipo_0", "dtipo_1", "dtipo_2", "inflacion"]].corr().round(3))
+```
+
+## Qué no demuestra este modelo
+
+Esto no es causalidad perfecta. Faltan variables como precio de la vivienda, desempleo, salarios, expectativas y estándares de crédito de los bancos. Además, el PIB contemporáneo puede verse afectado por los propios tipos y por el mercado inmobiliario, así que controlarlo podría absorber parte del efecto que quiero medir.
+
+Tampoco he comprobado todavía si el efecto es simétrico: bajar el tipo 1 punto podría no aumentar las hipotecas tanto como subirlo las reduce.
+
+Otras mejoras pendientes serían estimar sin media móvil mensual, probar España frente a zona euro, usar volumen interanual, añadir precio de vivienda y desempleo, y buscar una fuente de variación más exógena del tipo de interés.
+
+## Conclusión
+
+La lección no es solo que las subidas de tipos frenan las nuevas hipotecas. La lección es que la respuesta depende de medir bien la decisión económica.
+
+Con el saldo total de préstamos, el efecto quedaba oculto por anticipación, inflación y lentitud del stock. Con nuevas hipotecas y el tipo realmente cobrado por los bancos, apareció donde la teoría decía que debía aparecer: con retardo.
+
+La gente no es tonta, y los bancos tampoco. Por eso un buen modelo tiene que respetar cómo se toman las decisiones en el mundo real.
+
+## Datos y reproducibilidad
+
+- Saldos de préstamos y M3: BCE, BSI, zona euro.
+- Tipo de depósito del BCE: BCE, FM.
+- Volumen y tipo medio de nuevas hipotecas para vivienda: BCE, MIR, zona euro.
+- Inflación: BCE, HICP, zona euro.
+- PIB real trimestral: BCE, MNA, zona euro.
+- Estimación: MCO con errores HAC/Newey-West.
+- El código de este artículo descarga los datos, estima los tres modelos y genera tablas y gráficos.
+
+Estoy aprendiendo y este es mi primer proyecto. Si ves errores, mejoras o una forma más clara de plantearlo, estoy abierto a sugerencias.

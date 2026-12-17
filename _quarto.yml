@@ -1,0 +1,43 @@
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: "Diario de un neófito"
+  description: "Econometría aplicada a economía, finanzas y seguros: preguntas reales, datos oficiales y modelos reproducibles."
+  navbar:
+    left:
+      - href: index.qmd
+        text: Inicio
+      - href: articulos/index.qmd
+        text: Artículos
+      - href: sobre-mi.qmd
+        text: Sobre mí
+      - href: por-que.qmd
+        text: Por qué esta web
+    right:
+      - icon: github
+        href: https://github.com/thepredic-cmyk
+        aria-label: GitHub
+  page-footer:
+    center: "Diario de un neófito · Econometría aplicada en abierto"
+  search: true
+
+format:
+  html:
+    theme:
+      - cosmo
+      - styles.scss
+    toc: true
+    toc-title: "En este artículo"
+    code-fold: true
+    code-summary: "Ver código"
+    code-tools: true
+    fig-cap-location: bottom
+    lang: es
+
+execute:
+  echo: true
+  warning: false
+  message: false
+  freeze: auto

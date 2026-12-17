@@ -1,0 +1,37 @@
+---
+title: "Por qué esta web"
+---
+
+He llamado a esta web **Diario de un neófito** porque estoy empezando. Estoy aprendiendo economía, econometría y programación, y todavía me queda mucho camino. No quiero aparentar que domino estos temas ni escribir como si tuviera todas las respuestas. Prefiero dejar claro desde el principio que aquí voy a intentar cosas, equivocarme, corregir y mejorar poco a poco.
+
+## ¿Por qué solo aparece mi nombre de usuario?
+
+En esta web solo aparezco como **thepredic-cmyk**. No quiero publicar datos personales como mi nombre, mis apellidos, mi teléfono ni otra información privada. Me parece más sano separar el proyecto de mi vida personal y que quien entre juzgue las preguntas, los datos, el código y las explicaciones, no quién soy fuera de internet.
+
+## ¿Por qué reconozco que he pedido ayuda a una IA?
+
+Porque es la verdad. En este primer proyecto todavía cojeo mucho de programación, así que pedí ayuda a una inteligencia artificial para organizar el análisis, escribir parte del código y montar la web. Ocultarlo sería fingir una autonomía que todavía no tengo.
+
+Decirlo también me sirve como compromiso: quiero entender lo que publico, aprender a hacerlo por mí mismo y depender cada vez menos de esa ayuda. Si dentro de un tiempo miro este primer proyecto y me parece torpe, será buena señal: significará que he avanzado.
+
+## ¿Por qué uso Quarto y GitHub?
+
+Uso Quarto porque me permite juntar en un mismo artículo el texto, las fórmulas, el código en Python, las tablas y los gráficos. En econometría no me basta con publicar una conclusión; quiero que se pueda ver de dónde salen los números y cómo he llegado hasta ellos.
+
+Uso GitHub porque guarda el historial del proyecto y permite que cualquiera revise el código. Además, con GitHub Pages puedo publicar la web sin pagar un servidor y, de paso, voy aprendiendo una herramienta que todavía no domino.
+
+## ¿Por qué el primer proyecto trata de tipos de interés e hipotecas?
+
+Porque quería contrastar una idea clásica y muy repetida en economía: cuando suben los tipos de interés, el crédito debería bajar. Dicha así parece evidente, pero al intentar comprobarla con datos reales aparecieron problemas que me parecieron más interesantes que la respuesta inicial.
+
+Primero miré el saldo total de préstamos y M3, y el efecto salió positivo o prácticamente cero. Podría haber escondido ese resultado y enseñar solo el modelo que encajaba con la teoría, pero preferí dejarlo porque enseña algo importante: si mides mal la variable, puedes ocultar el mecanismo que intentas estudiar. El saldo incluye préstamos antiguos y se mueve despacio; no refleja bien la decisión de endeudarse hoy.
+
+Después pasé a las nuevas hipotecas, que son un flujo y se acercan más a esa decisión. Ahí sí apareció un efecto negativo, sobre todo dos meses después de la subida del tipo hipotecario. Tiene sentido: buscar vivienda, negociar, tasar, conseguir la aprobación del banco y firmar ante notario lleva tiempo.
+
+Por último añadí el crecimiento del PIB como control. En una época de expansión también es normal que se firmen más hipotecas, así que quería comprobar si el efecto del tipo seguía apareciendo al tener en cuenta el ciclo económico. Siguió apareciendo.
+
+## ¿Por qué enseño el código, los resultados y las limitaciones?
+
+Porque aprender en público solo tiene sentido si el proceso se puede comprobar. El código permite reproducir el análisis, las tablas muestran los resultados sin maquillarlos y las limitaciones recuerdan que un modelo sencillo no demuestra causalidad perfecta.
+
+También pido comprensión si algo está mal explicado o programado de forma torpe. Estoy abierto a sugerencias, críticas constructivas y mejoras. Si alguien detecta un error o propone una forma mejor de hacerlo, no lo veo como un fracaso del proyecto, sino como parte de aprender.

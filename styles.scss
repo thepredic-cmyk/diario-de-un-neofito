@@ -1,0 +1,28 @@
+/*-- scss:defaults --*/
+$primary: #14532d;
+$link-color: #166534;
+$body-color: #1f2937;
+$font-family-sans-serif: "Inter", "Segoe UI", system-ui, sans-serif;
+$headings-font-weight: 700;
+
+/*-- scss:rules --*/
+.navbar-title {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.quarto-title-block .quarto-title-banner {
+  background: linear-gradient(135deg, #052e16, #14532d);
+}
+
+.listing-title {
+  font-weight: 700;
+}
+
+table {
+  font-size: 0.95rem;
+}
+
+.callout {
+  border-radius: 0.75rem;
+}

@@ -1,0 +1,13 @@
+---
+title: "Sobre mí"
+---
+
+Soy **thepredic-cmyk**. Estoy aprendiendo economía, econometría y programación. Todavía me queda mucho camino, especialmente programando, y esta web forma parte de ese aprendizaje.
+
+La idea es sencilla: coger preguntas económicas reales, buscar datos oficiales, intentar responderlas con modelos y explicar también qué puede estar mal. No pretendo sentar cátedra ni dar consejos financieros. Quiero practicar, mejorar y dejar el proceso visible.
+
+Pido comprensión si algún análisis es imperfecto, si una explicación no es todo lo clara que debería o si el código tiene margen de mejora. Estoy abierto a sugerencias, críticas constructivas y propuestas para hacerlo mejor.
+
+En este primer proyecto he pedido ayuda a una inteligencia artificial, sobre todo con la programación y con la estructura de la web, porque todavía cojeo mucho en esa parte. En parte por eso he abierto esta página: para ir aprendiendo, ganar autonomía y mejorar proyecto a proyecto.
+
+Por privacidad, aquí solo aparece mi nombre de usuario. No publico datos personales como nombre, apellidos, teléfono ni información privada.

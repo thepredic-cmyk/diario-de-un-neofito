@@ -1,0 +1,23 @@
+---
+title: "Diario de un neófito"
+subtitle: "Aprendiendo economía, econometría y programación en público, sin fingir que ya sé."
+listing:
+  contents: articulos
+  sort: "date desc"
+  type: default
+  categories: true
+  sort-ui: false
+  filter-ui: false
+page-layout: full
+title-block-banner: true
+---
+
+Soy **thepredic-cmyk**. Estoy aprendiendo economía, econometría y programación, y todavía me queda mucho camino. Esta web es mi cuaderno público para practicar, equivocarme, corregir y mejorar poco a poco.
+
+Pido comprensión si algún análisis es imperfecto o si el código no es todo lo limpio que debería. Estoy abierto a sugerencias, críticas constructivas y mejoras: si ves un error, una variable mejor o una forma más clara de hacer algo, me ayuda mucho saberlo.
+
+Por privacidad, aquí solo uso mi nombre de usuario. No publico datos personales como nombre, apellidos, teléfono ni información privada.
+
+No es una web de consejos financieros. Es un espacio de aprendizaje sobre economía, finanzas, riesgo y modelos, con datos oficiales y código reproducible.
+
+## Últimos artículos
