@@ -1,0 +1,15 @@
+[
+  {
+    "listing": "/index.html",
+    "items": [
+      "/articulos/index.html",
+      "/articulos/hipotecas-tipos-interes/index.html"
+    ]
+  },
+  {
+    "listing": "/articulos/index.html",
+    "items": [
+      "/articulos/hipotecas-tipos-interes/index.html"
+    ]
+  }
+]
